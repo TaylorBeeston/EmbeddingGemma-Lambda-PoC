@@ -1,0 +1,16 @@
+{
+  "name": "embedding-api",
+  "version": "1.0.0",
+  "description": "Node.js Lambda API for managing embedding requests",
+  "main": "handler.js",
+  "type": "module",
+  "scripts": {
+    "test": "echo \"No tests yet\""
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.700.0",
+    "@aws-sdk/client-sqs": "^3.700.0",
+    "@aws-sdk/lib-dynamodb": "^3.700.0",
+    "uuid": "^11.0.0"
+  }
+}

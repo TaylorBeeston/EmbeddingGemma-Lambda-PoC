@@ -1,0 +1,20 @@
+{
+  "name": "embedding-lambda",
+  "version": "1.0.0",
+  "description": "AWS Lambda for EmbeddingGemma text embeddings",
+  "scripts": {
+    "deploy": "serverless deploy",
+    "local": "serverless invoke local -f embed",
+    "logs": "serverless logs -f embed -t",
+    "remove": "serverless remove",
+    "build": "docker build -t embedding-lambda .",
+    "test": "curl -X POST http://localhost:3000/embed -H 'Content-Type: application/json' -d '{\"text\":\"Hello world\"}'"
+  },
+  "devDependencies": {
+    "serverless": "^3.38.0",
+    "serverless-offline": "^13.3.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

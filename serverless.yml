@@ -1,0 +1,219 @@
+service: embedding-lambda
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  region: us-west-2
+  stage: ${opt:stage, 'dev'}
+  
+  # Default runtime for Node.js functions
+  runtime: nodejs20.x
+  
+  # ECR Image configuration for the embedding Lambda
+  ecr:
+    images:
+      embedding-image:
+        path: .
+        platform: linux/amd64
+        file: Dockerfile
+        buildArgs:
+          DOCKER_BUILDKIT: "0"
+  
+  # Environment variables shared by all functions
+  environment:
+    STAGE: ${self:provider.stage}
+    JOBS_TABLE: ${self:service}-${self:provider.stage}-jobs
+    QUEUE_URL: !Ref EmbeddingRequestsQueue
+  
+  # IAM role permissions
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - logs:CreateLogGroup
+            - logs:CreateLogStream
+            - logs:PutLogEvents
+          Resource: 
+            - 'arn:aws:logs:${self:provider.region}:*:log-group:/aws/lambda/*:*:*'
+        - Effect: Allow
+          Action:
+            - dynamodb:PutItem
+            - dynamodb:GetItem
+            - dynamodb:UpdateItem
+            - dynamodb:Query
+            - dynamodb:Scan
+          Resource:
+            - !GetAtt JobsTable.Arn
+            - !Sub '${JobsTable.Arn}/index/*'
+        - Effect: Allow
+          Action:
+            - sqs:SendMessage
+            - sqs:ReceiveMessage
+            - sqs:DeleteMessage
+            - sqs:GetQueueAttributes
+          Resource:
+            - !GetAtt EmbeddingRequestsQueue.Arn
+
+plugins:
+  - serverless-offline
+
+custom:
+  serverless-offline:
+    httpPort: 3000
+    host: 0.0.0.0
+
+functions:
+  # Node.js API Lambda
+  api:
+    handler: api/handler.handler
+    runtime: nodejs20.x
+    memorySize: 256
+    timeout: 30
+    package:
+      patterns:
+        - 'api/**'
+    events:
+      - http:
+          path: request
+          method: post
+          cors: true
+      - http:
+          path: status/{jobId}
+          method: get
+          cors: true
+      - http:
+          path: result/{jobId}
+          method: get
+          cors: true
+      - http:
+          path: queue
+          method: get
+          cors: true
+      - http:
+          path: jobs
+          method: get
+          cors: true
+      - http:
+          path: health
+          method: get
+          cors: true
+      - http:
+          path: request
+          method: options
+          cors: true
+      - http:
+          path: status/{jobId}
+          method: options
+          cors: true
+      - http:
+          path: result/{jobId}
+          method: options
+          cors: true
+
+  # Python Embedding Lambda (container-based)
+  embed:
+    image:
+      name: embedding-image
+    memorySize: 3008
+    timeout: 300
+    environment:
+      MODEL_PATH: /var/task/models
+      PYTHONUNBUFFERED: '1'
+    events:
+      # SQS trigger for queue-based processing
+      - sqs:
+          arn: !GetAtt EmbeddingRequestsQueue.Arn
+          batchSize: 1
+      # Keep HTTP endpoints for direct access (optional)
+      - http:
+          path: embed
+          method: post
+          cors: true
+      - http:
+          path: embed/health
+          method: get
+          cors: true
+
+resources:
+  Resources:
+    # DynamoDB Table for job tracking
+    JobsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:service}-${self:provider.stage}-jobs
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: jobId
+            AttributeType: S
+          - AttributeName: status
+            AttributeType: S
+          - AttributeName: createdAt
+            AttributeType: S
+        KeySchema:
+          - AttributeName: jobId
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: status-createdAt-index
+            KeySchema:
+              - AttributeName: status
+                KeyType: HASH
+              - AttributeName: createdAt
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+        TimeToLiveSpecification:
+          AttributeName: ttl
+          Enabled: true
+
+    # SQS Queue for embedding requests
+    EmbeddingRequestsQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-${self:provider.stage}-requests
+        VisibilityTimeout: 360
+        MessageRetentionPeriod: 86400
+        RedrivePolicy:
+          deadLetterTargetArn: !GetAtt EmbeddingRequestsDLQ.Arn
+          maxReceiveCount: 3
+
+    # Dead Letter Queue for failed requests
+    EmbeddingRequestsDLQ:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-${self:provider.stage}-requests-dlq
+        MessageRetentionPeriod: 1209600
+
+  Outputs:
+    ApiEndpoint:
+      Description: API Gateway endpoint URL
+      Value: !Sub 'https://${ApiGatewayRestApi}.execute-api.${self:provider.region}.amazonaws.com/${self:provider.stage}'
+    JobsTableName:
+      Description: DynamoDB Jobs Table Name
+      Value: !Ref JobsTable
+    QueueUrl:
+      Description: SQS Queue URL
+      Value: !Ref EmbeddingRequestsQueue
+    DLQUrl:
+      Description: Dead Letter Queue URL
+      Value: !Ref EmbeddingRequestsDLQ
+
+package:
+  individually: true
+  patterns:
+    - '!.git/**'
+    - '!.gitignore'
+    - '!.DS_Store'
+    - '!.env'
+    - '!.vscode/**'
+    - '!node_modules/**'
+    - '!.serverless/**'
+    - '!README.md'
+    - '!Dockerfile'
+    - '!.dockerignore'
+    - '!models/**'
+    - '!src/**'
+    - '!pnpm-lock.yaml'
+    - '!pnpm-workspace.yaml'
+    - '!test-local.sh'
